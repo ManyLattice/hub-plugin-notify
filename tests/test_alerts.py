@@ -79,6 +79,13 @@ class AlertsTest(unittest.TestCase):
         self.ev("timer.fired", qid, ts=1000 + 31 * 60, n=1)
         self.assertEqual([(x["kind"], x.get("qid")) for x in self.got], [("ask", qid), ("reminder", qid)])
 
+    def test_a_reminder_is_an_alert_when_the_event_is_folded_in_place(self):
+        self.ask()
+        qid = self.got[0]["qid"]
+        got = self.a.step({"seq": self.seq + 1, "ts": 1000 + 31 * 60, "type": "timer.fired", "entity": qid,
+                           "data": {"n": 1}}, "accepted")
+        self.assertEqual([(x["kind"], x.get("qid")) for x in got], [("reminder", qid)])
+
     def test_a_rejected_event_gives_nothing_and_ids_are_unique(self):
         self.ev("session.started", "nobody")
         self.assertEqual(self.got, [])
