@@ -25,11 +25,20 @@ const away = () => document.hidden || !document.hasFocus();
 const badgeOn = () => localStorage.getItem(BADGE_KEY) !== "off";
 const badge = new Badge(), title = new Title();
 const count = () => (badgeOn() ? badge.count : 0);
-let icon = null, dot = null, appBadge = 0;   // исходный значок вкладки, он же с точкой, число на значке приложения
+let icon = null, dot = null, appBadge = "0 0";   // исходный значок вкладки, он же с точкой, числа за значком приложения
 
 function retitle() {
   const t = title.next(document.title, count());
   if (t !== null) document.title = t;
+  paintApp();
+}
+
+// число на значке приложения — то же, что в названии вкладки: число ядра, а без него своё
+function paintApp() {
+  const n = title.core || count(), key = `${title.core} ${n}`;   // ядро сменило своё число — оно и значок переписало
+  if (key === appBadge || !("setAppBadge" in navigator)) return;
+  appBadge = key;
+  (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
 }
 
 function dotIcon(href) {
@@ -66,10 +75,6 @@ function setIcon(href, type) {
 async function paintBadge() {
   const n = count();
   retitle();
-  if (n !== appBadge && "setAppBadge" in navigator) {
-    appBadge = n;
-    (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
-  }
   const link = document.querySelector('link[rel~="icon"]');
   if (link && !icon) icon = { href: link.href, type: link.type };
   if (!icon) return;
@@ -93,6 +98,7 @@ function show(a) {
 }
 
 async function tick(snap) {
+  title.name = String(snap.hub_name || "").trim();
   const top = (snap.feeds || {})[CHANNEL] || 0;
   if (last === null) { last = top; return; }   // открыли страницу — старое не показывать
   if (top <= last || reading) return;
@@ -167,7 +173,7 @@ function badgeSection() {
   const paint = () => {
     state.className = badgeOn() ? "jev-state on" : "jev-state";
     state.textContent = badgeOn()
-      ? "Включён: пока вкладка хаба не перед глазами, новое уведомление прибавляет число в названии вкладки и красную точку на её значке (Safari точку не показывает: значок вкладки он берёт только при загрузке страницы). Вернулись на вкладку, и всё снято."
+      ? "Включён: пока вкладка хаба не перед глазами, новое уведомление прибавляет число в названии вкладки (если хаб не показывает там своё) и красную точку на её значке (Safari точку не показывает: значок вкладки он берёт только при загрузке страницы). Вернулись на вкладку, и всё снято."
       : "Выключен.";
     btn.textContent = badgeOn() ? "Выключить" : "Включить";
   };

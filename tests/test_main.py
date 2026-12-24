@@ -5,10 +5,12 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
-from core import journal
+from core import journal, reducer
 
 import main
+from alerts import Alerts
 
 PAGE = f"http://127.0.0.1:{main.WEB_PORT}"
 
@@ -68,10 +70,52 @@ class FollowerTest(unittest.TestCase):
         self.assertEqual(f.events(), ([], False))
         j.append("owner.notify", data={"text": "новое"}, ts=2)
         evs, restarted = f.events()
-        self.assertEqual(([e["data"]["text"] for e in evs], restarted), (["новое"], False))
+        self.assertEqual(([e["data"]["text"] for e, _ in evs], restarted), (["новое"], False))
         os.replace(os.path.join(d, "journal.jsonl"), os.path.join(d, "old.jsonl"))
         journal.Journal(os.path.join(d, "journal.jsonl")).append("owner.notify", data={"text": "в новом"}, ts=3)
         self.assertEqual(f.events()[1], True)
+
+    @unittest.skipUnless(main.Hold, "ядро без core.hold: решение принимает свёртка")
+    def test_events_of_the_journal_are_folded_in_place_and_none_is_lost(self):
+        d = tempfile.mkdtemp(prefix="notify-j-")
+        self.addCleanup(shutil.rmtree, d, True)
+        path, now = os.path.join(d, "journal.jsonl"), [100.0]
+        journal.Journal(path).append("owner.notify", data={"text": "старое"}, ts=1)
+        f = main.Follower(d)
+        f.hold.clock = lambda: now[0]
+        a, got = Alerts(f.state), []
+
+        def write(*evs):   # пишет другой процесс, как ядро
+            with open(path, "a", encoding="utf-8") as out:
+                out.writelines(json.dumps({"src": "core", "entity": None, **e}) + "\n" for e in evs)
+
+        def read():
+            now[0] += 0.5
+            evs, restarted = f.events()
+            self.assertFalse(restarted)
+            for ev, known in evs:
+                got.extend(x["text"] for x in a.step(ev, known))
+
+        def signal(seq, text):
+            return {"seq": seq, "ts": seq, "type": "owner.notify", "data": {"text": text}}
+
+        with mock.patch.object(reducer, "copy_state", wraps=reducer.copy_state) as copy:
+            write(signal(2, "один"))
+            read()
+            self.assertEqual(got, [])   # последняя строка ждёт одно чтение: за ней может идти отказ
+            read()
+            self.assertEqual(got, ["один"])
+            write(signal(3, "отказано"))
+            read()
+            write({"seq": 4, "ts": 4, "type": "core.rejected", "data": {"of": 3, "reason": "x"}})
+            read()
+            write(signal(5, "два"))
+            read()
+            os.replace(path, os.path.join(d, "old.jsonl"))   # журнал начат заново, пока строка ждала
+            journal.Journal(path).append("owner.notify", data={"text": "в новом"}, ts=6)
+            read()
+        self.assertEqual((got, copy.call_count), (["один", "два"], 0))
+        self.assertTrue(f.events()[1])
 
 
 if __name__ == "__main__":

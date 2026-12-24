@@ -10,7 +10,11 @@ import os
 import threading
 import time
 
-from core import journal, spool
+from core import journal, reducer, spool
+try:
+    from core.hold import Hold   # последняя строка журнала ждёт одно чтение: за ней может идти её отказ
+except ImportError:   # ядро старше: решение о событии принимает сама свёртка
+    Hold = None
 
 from alerts import Alerts
 from mac import Mac
@@ -38,10 +42,16 @@ class Follower:
             self.offset = 0
         self.state = journal.load_state(self.dir)
         self.seq = self.state.get("seq", 0)
+        self.hold = Hold() if Hold else None
 
     def events(self):
-        """(новые события, начат ли журнал заново: тогда состояние — self.state)."""
+        """(новые события парами (событие, что решило о нём ядро — known для Alerts.step), начат ли журнал заново: тогда
+        состояние — self.state)."""
         if journal.identity(self.path) != self.ino:
+            held = self.hold.event if self.hold else None
+            if held:   # придержанная строка старого журнала: отдать до перехода на новый
+                self.hold = None
+                return self._new([held], "accepted"), False
             self.start()
             return [], True
         try:
@@ -50,6 +60,10 @@ class Follower:
                 chunk = f.read()
         except OSError:
             return [], False
+        if self.hold:
+            evs, took = self.hold.take(chunk, self.ino, self.offset)
+            self.offset += took
+            return self._new(evs, "accepted"), False
         end = chunk.rfind(b"\n")
         if end < 0:
             return [], False
@@ -57,13 +71,20 @@ class Follower:
         out = []
         for line in chunk[:end].split(b"\n"):
             try:
-                ev = json.loads(line)
+                out.append(json.loads(line))
             except ValueError:
                 continue
+        return self._new(out, None), False
+
+    def _new(self, evs, last):
+        """Ещё не отданные события с решением ядра; last — о последнем, у None решение неизвестно ни об одном."""
+        pairs = reducer.verdicts(evs, last=last) if last else ((ev, None) for ev in evs)
+        out = []
+        for ev, known in pairs:
             if ev.get("seq", 0) > self.seq:
                 self.seq = ev["seq"]
-                out.append(ev)
-        return out, False
+                out.append((ev, known))
+        return out
 
 
 class Settings:
@@ -166,8 +187,8 @@ def main():
         evs, restarted = follow.events()
         if restarted:
             alerts = Alerts(follow.state)
-        for ev in evs:
-            plugin.emit(alerts.step(ev))
+        for ev, known in evs:
+            plugin.emit(alerts.step(ev, known))
         time.sleep(0.5)
 
 

@@ -1,6 +1,7 @@
 """Что достойно уведомления: вопрос владельцу, ответ хаба, ответ сессии на его сообщение, итог его задачи,
 напоминание, сигнал монитора; закрытый вопрос — «answered», чтобы снять уведомление о нём."""
 import unittest
+from unittest import mock
 
 from core import reducer
 
@@ -78,12 +79,30 @@ class AlertsTest(unittest.TestCase):
         self.ev("timer.fired", qid, ts=1000 + 31 * 60, n=1)
         self.assertEqual([(x["kind"], x.get("qid")) for x in self.got], [("ask", qid), ("reminder", qid)])
 
+    def test_a_reminder_is_an_alert_when_the_event_is_folded_in_place(self):
+        self.ask()
+        qid = self.got[0]["qid"]
+        got = self.a.step({"seq": self.seq + 1, "ts": 1000 + 31 * 60, "type": "timer.fired", "entity": qid,
+                           "data": {"n": 1}}, "accepted")
+        self.assertEqual([(x["kind"], x.get("qid")) for x in got], [("reminder", qid)])
+
     def test_a_rejected_event_gives_nothing_and_ids_are_unique(self):
         self.ev("session.started", "nobody")
         self.assertEqual(self.got, [])
         for i in range(3):
             self.ev("owner.notify", None, source="ci", text=f"сигнал {i}")
         self.assertEqual(len({x["id"] for x in self.got}), 3)
+
+    def test_an_event_with_a_known_verdict_is_folded_without_copying_the_state(self):
+        verdict = {"message.received": "accepted", "session.started": "rejected"}
+        with mock.patch.object(reducer, "copy_state", wraps=reducer.copy_state) as copy:
+            for type, entity, data in (("message.received", None, {"to": "maps", "text": "как дела?", **OWNER}),
+                                       ("session.started", "nobody", {})):
+                self.seq += 1
+                self.got += self.a.step({"seq": self.seq, "ts": 1000 + self.seq, "type": type, "entity": entity,
+                                         "data": data}, verdict[type])
+        self.assertEqual((copy.call_count, self.got, self.a.st["seq"]), (0, [], self.seq))
+        self.assertNotIn("nobody", self.a.st["sessions"])
 
 
 if __name__ == "__main__":
