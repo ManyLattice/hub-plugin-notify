@@ -13,6 +13,7 @@ import { Badge, Title } from %s;
 const steps = JSON.parse(process.argv[1]);
 const b = new Badge(), t = new Title();
 let doc = steps.title || "";
+t.name = steps.name || "";
 const out = [];
 for (const [op, arg] of steps.ops) {
   if (op === "add") out.push([b.add(arg), b.count]);
@@ -34,9 +35,9 @@ console.log(JSON.stringify(out));
 """
 
 
-def run(ops, title=""):
+def run(ops, title="", name=""):
     src = RUN % json.dumps("file://" + os.path.join(ROOT, "web", "badge.js"))
-    r = subprocess.run([NODE, "--input-type=module", "-e", src, json.dumps({"ops": ops, "title": title})],
+    r = subprocess.run([NODE, "--input-type=module", "-e", src, json.dumps({"ops": ops, "title": title, "name": name})],
                        capture_output=True, text=True, timeout=30)
     if r.returncode:
         raise AssertionError(r.stderr)
@@ -76,8 +77,13 @@ class BadgeJs(unittest.TestCase):
         self.assertEqual(got, [["(1) Хаб", 1], ["(1) Хаб", 1], ["(1) Хаб · Дом", 1], ["Хаб · Дом", 1]])
 
     def test_a_hub_name_that_looks_like_a_number_stays_the_name(self):
-        got = run([["title", 1], ["title", 0]], title="(5) Хаб")
+        got = run([["title", 1], ["title", 0]], title="(5) Хаб", name="(5) Хаб")
         self.assertEqual(got, [["(1) (5) Хаб", 1], ["(5) Хаб", 1]])
+
+    def test_the_count_the_core_puts_in_the_title_stays_the_only_one(self):
+        got = run([["title", 1], ["core", "(10) Хаб"], ["title", 1], ["title", 2], ["core", "Хаб"], ["title", 2],
+                   ["title", 0]], title="Хаб", name="Хаб")
+        self.assertEqual(got, [["(1) Хаб", 1], ["(10) Хаб", 0], ["(10) Хаб", 0], ["(2) Хаб", 1], ["Хаб", 1]])
 
 
 if __name__ == "__main__":

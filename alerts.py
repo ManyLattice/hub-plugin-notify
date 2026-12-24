@@ -19,14 +19,20 @@ class Alerts:
         self.st = state
         self.asked = {}   # сессия -> её ход начат сообщением владельца (итог — ответ ему)
 
-    def step(self, ev):
-        """Событие журнала -> уведомления, которые оно даёт (список; пустой — ничего)."""
+    def step(self, ev, known=None):
+        """Событие журнала -> уведомления, которые оно даёт (список; пустой — ничего).
+
+        known — что ядро уже решило о событии (Follower.events): "accepted" — свёртка идёт на месте, "rejected" —
+        событие ничего не меняет. None — решает сама свёртка, на копии всего состояния: на большом хабе это сотни мс."""
         if ev["type"] == "core.snapshot" and (ev.get("data") or {}).get("state"):
             self.st = reducer.restore(ev)
             return []
+        if known == "rejected":
+            self.st, _, _ = reducer.reduce(self.st, ev, known)
+            return []
         before = open_questions(self.st, ev["ts"])
         reminded = dict(self.st["owner"].get("reminders") or {})
-        self.st, _, why = reducer.reduce(self.st, ev)
+        self.st, _, why = reducer.reduce(self.st, ev, known)
         if why is not None:
             return []
         st, kind, name, data = self.st, ev["type"], ev.get("entity"), ev.get("data") or {}

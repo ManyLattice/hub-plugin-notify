@@ -1,6 +1,7 @@
 """Что достойно уведомления: вопрос владельцу, ответ хаба, ответ сессии на его сообщение, итог его задачи,
 напоминание, сигнал монитора; закрытый вопрос — «answered», чтобы снять уведомление о нём."""
 import unittest
+from unittest import mock
 
 from core import reducer
 
@@ -84,6 +85,17 @@ class AlertsTest(unittest.TestCase):
         for i in range(3):
             self.ev("owner.notify", None, source="ci", text=f"сигнал {i}")
         self.assertEqual(len({x["id"] for x in self.got}), 3)
+
+    def test_an_event_with_a_known_verdict_is_folded_without_copying_the_state(self):
+        verdict = {"message.received": "accepted", "session.started": "rejected"}
+        with mock.patch.object(reducer, "copy_state", wraps=reducer.copy_state) as copy:
+            for type, entity, data in (("message.received", None, {"to": "maps", "text": "как дела?", **OWNER}),
+                                       ("session.started", "nobody", {})):
+                self.seq += 1
+                self.got += self.a.step({"seq": self.seq, "ts": 1000 + self.seq, "type": type, "entity": entity,
+                                         "data": data}, verdict[type])
+        self.assertEqual((copy.call_count, self.got, self.a.st["seq"]), (0, [], self.seq))
+        self.assertNotIn("nobody", self.a.st["sessions"])
 
 
 if __name__ == "__main__":

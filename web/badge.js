@@ -1,5 +1,6 @@
 // Счёт бейджа «есть новое уведомление» без DOM: что пришло, пока вкладка не перед глазами, и что из этого уже снято.
-// Название вкладки «(N) <имя>»: ядро на каждой перерисовке ставит своё имя, плагин кладёт число поверх.
+// Название вкладки «(N) <имя>»: ядро на каждой перерисовке ставит своё имя, плагин кладёт число поверх. Новое ядро само
+// пишет туда число ждущих вопросов: тогда в названии остаётся его число, второго рядом нет.
 
 export class Badge {
   constructor() {
@@ -35,11 +36,18 @@ export class Title {
   constructor() {
     this.base = null;
     this.mine = null;
+    this.name = "";   // имя хаба из снимка: «(5) Хаб» — имя, а не число ядра
+  }
+
+  // число, которое поставило в название само ядро; 0 — не ставило
+  get core() {
+    const base = this.base || "", m = /^\((\d+)\) /.exec(base);
+    return m && !(this.name && base.startsWith(this.name)) ? Number(m[1]) : 0;
   }
 
   next(current, n) {
     if (current !== this.mine) this.base = current;
-    this.mine = n > 0 ? `(${n}) ${this.base}` : this.base;
+    this.mine = n > 0 && !this.core ? `(${n}) ${this.base}` : this.base;
     return current === this.mine ? null : this.mine;
   }
 }
